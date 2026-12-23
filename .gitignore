@@ -1,0 +1,40 @@
+# Build outputs
+bin/
+obj/
+build/
+.gradle/
+published/
+publish/
+artifacts/
+TestResults/
+*.apk
+*.apksig
+*.idsig
+*.msix
+*.msixbundle
+*.exe
+*.dll
+
+# IDE / user files
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Secrets and personal data
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.db
+*.db-shm
+*.db-wal
+auth.json
+data.json
+prefs.json
+last_crash.txt
+app.log

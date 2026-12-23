@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<sf:PageBase x:Class="Starward.Features.Setting.MobileSyncSetting"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:local="using:Starward.Features.Setting"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:sf="using:Starward.Features"
+             mc:Ignorable="d">
+
+    <ScrollViewer>
+        <StackPanel MaxWidth="720"
+                    HorizontalAlignment="Left"
+                    Spacing="12">
+
+            <TextBlock FontSize="24" FontWeight="Bold" Text="手机同步" />
+            <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="把抽卡记录、终末地账号记录和抽卡链接同步到手机 APP。数据端到端加密，游戏登录凭据不会上传。"
+                       TextWrapping="Wrap" />
+
+            <Expander Header="高级：同步服务地址" IsExpanded="False">
+                <StackPanel Spacing="6">
+                    <TextBlock FontWeight="SemiBold" Text="同步服务地址" />
+                    <TextBox x:Name="TextBox_Server"
+                             PlaceholderText="由程序自动配置，一般无需修改"
+                             TextChanged="TextBox_Server_TextChanged" />
+                </StackPanel>
+            </Expander>
+
+            <ToggleSwitch x:Name="Switch_Auto"
+                          Header="启动器运行时自动同步"
+                          Toggled="Switch_Auto_Toggled" />
+
+            <Border Padding="16"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                <StackPanel Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock FontWeight="SemiBold" Text="状态：" />
+                        <TextBlock x:Name="TextBlock_Status" Text="未配对" />
+                    </StackPanel>
+                    <TextBlock x:Name="TextBlock_Code"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="Button_ShowQr"
+                                Click="Button_ShowQr_Click"
+                                Content="显示配对二维码"
+                                Style="{ThemeResource AccentButtonStyle}" />
+                        <Button x:Name="Button_Sync"
+                                Click="Button_Sync_Click"
+                                Content="立即同步" />
+                        <Button x:Name="Button_NewCode"
+                                Click="Button_NewCode_Click"
+                                Content="换一个配对码" />
+                    </StackPanel>
+                    <Image x:Name="Image_Qr"
+                           Width="240"
+                           Height="240"
+                           HorizontalAlignment="Left"
+                           Margin="0,6,0,0"
+                           Visibility="Collapsed" />
+                    <TextBlock x:Name="TextBlock_QrHint"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="用法：手机安装 Starward 伴侣 APP，打开后点「扫码配对」，对准上面的二维码即可。配对长期有效，手机或电脑重启都不会掉；二维码含连接凭证，请勿外发。"
+                       TextWrapping="Wrap" />
+
+        </StackPanel>
+    </ScrollViewer>
+
+</sf:PageBase>

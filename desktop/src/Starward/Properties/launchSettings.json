@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "Starward": {
+      "commandName": "Project",
+      "debugEngines": "managed"
+    }
+  }
+}

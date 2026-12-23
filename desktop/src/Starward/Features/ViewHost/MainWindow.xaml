@@ -1,0 +1,112 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<sf:WindowBase x:Class="Starward.Features.ViewHost.MainWindow"
+               xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+               xmlns:local="using:Starward.Features.ViewHost"
+               xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+               xmlns:mxi="using:Microsoft.Xaml.Interactivity"
+               xmlns:sf="using:Starward.Features"
+               xmlns:sh="using:Starward.Helpers"
+               x:DefaultBindMode="OneWay"
+               mc:Ignorable="d">
+
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+
+        <local:MainView x:Name="MainContentHost"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" />
+
+        <!-- 真·高斯模糊 hover 层：用 Win2D 模糊后的整窗壁纸，按按钮坐标裁出对应小块。
+             Image 用 1200x676 + 负 Margin 与背景壁纸的 UniformToFill 精确对齐，
+             hover 时只切这一层的 Opacity，露出的是壁纸真实模糊纹理（非纯色）。
+             窗口固定 1200x676 且不可缩放，按钮坐标固定。IsHitTestVisible=False 不影响点击。 -->
+        <!-- 与 CaptionButtonsLayer 使用完全相同的靠右容器与坐标，保证模糊块与按钮严格对齐。
+             之前模糊层用硬编码 Margin=1050（假设客户区宽 1200），而按钮用靠右对齐；
+             实际客户区约 1184（DWM 边框），两层错开约 16px，导致 hover 方块比符号偏右。 -->
+        <Grid x:Name="CaptionBlurLayer" IsHitTestVisible="False"
+              Width="150" Height="48" HorizontalAlignment="Right" VerticalAlignment="Top">
+            <!-- 偏白半透明 hover 色块：不再使用模糊壁纸，保留原来的淡白蒙版颜色叠在真实壁纸上 -->
+            <Border x:Name="CaptionMinBlur" Width="46" Height="48"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0"
+                    Background="#66FFFFFF" />
+        </Grid>
+
+        <!-- 自绘标题栏按钮：系统 min/max 样式已在代码中去掉，避免 Win10 DWM 画强调色青块。
+             hover 反馈改用上面的真模糊层；关闭按钮仍由系统绘制，保留红底警示反馈。 -->
+        <Grid x:Name="CaptionButtonsLayer"
+              Width="150" Height="48"
+              HorizontalAlignment="Right" VerticalAlignment="Top">
+
+            <Grid.Resources>
+                <Style x:Key="CaptionButtonStyle" TargetType="Button">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  HorizontalAlignment="Stretch"
+                                                  VerticalAlignment="Stretch" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Grid.Resources>
+
+            <!-- 最小化：黑/白两套符号 + 深/浅两套 hover 底，C# 只切 Opacity（已验证可用，不碰被裁剪的 API） -->
+            <Button x:Name="CaptionMinButton"
+                    Style="{StaticResource CaptionButtonStyle}"
+                    Width="46" Height="48"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    Click="CaptionMinButton_Click"
+                    PointerEntered="CaptionButton_PointerEntered"
+                    PointerExited="CaptionButton_PointerExited">
+                <Grid>
+                    <Border x:Name="CaptionMinGlyphLight" Width="11" Height="1"
+                            Background="#FF000000" Opacity="1"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border x:Name="CaptionMinGlyphDark" Width="11" Height="1"
+                            Background="#FFFFFFFF" Opacity="0"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Button>
+
+            <!-- 最大化（程序禁用，符号用半透明黑/白压淡，一眼看出不可点，不提供任何点击/hover 反馈） -->
+            <Button x:Name="CaptionMaxButton"
+                    Style="{StaticResource CaptionButtonStyle}"
+                    Width="46" Height="48"
+                    Margin="51,0,0,0"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    IsEnabled="False">
+                <Grid>
+                    <Border x:Name="CaptionMaxGlyphLight" Width="11" Height="11"
+                            BorderThickness="1" BorderBrush="#66000000" Opacity="1"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border x:Name="CaptionMaxGlyphDark" Width="11" Height="11"
+                            BorderThickness="1" BorderBrush="#66FFFFFF" Opacity="0"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Button>
+
+        </Grid>
+
+        <StackPanel MaxWidth="600"
+                    Margin="24,72,24,72"
+                    VerticalAlignment="Bottom">
+            <StackPanel.Transitions>
+                <TransitionCollection>
+                    <AddDeleteThemeTransition />
+                </TransitionCollection>
+            </StackPanel.Transitions>
+            <mxi:Interaction.Behaviors>
+                <sh:InAppToast Tag="MainWindow" />
+            </mxi:Interaction.Behaviors>
+        </StackPanel>
+
+    </Grid>
+
+</sf:WindowBase>
