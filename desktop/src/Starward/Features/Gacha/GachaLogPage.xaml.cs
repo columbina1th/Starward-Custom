@@ -599,12 +599,6 @@ public sealed partial class GachaLogPage : PageBase
             }
             AuthkeyExpireHelper.Clear(CurrentGameBiz.ToString());
             RefreshAuthkeyExpire();
-            // 定制：估算已过期但服务端实测仍可用时，持久化纠正入库时间，避免重启后倒计时回跳
-            if (AuthkeyExpireHelper.IsEstimatedExpired(_authkeyUpdateTime, _authkeyTimestamp))
-            {
-                _gachaLogService.RefreshGachaLogUrlTime(uid, DateTime.Now);
-                RefreshAuthkeyExpire();
-            }
         }
         catch (TaskCanceledException)
         {

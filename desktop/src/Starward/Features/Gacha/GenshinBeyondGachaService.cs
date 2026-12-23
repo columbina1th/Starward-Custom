@@ -58,27 +58,18 @@ internal class GenshinBeyondGachaService
         if (uid > 0)
         {
             using var dapper = DatabaseService.CreateConnection();
-            // 定制：链接真正变化、或从游戏内重新读到链接时才刷新入库时间；
-            // 单纯点「更新记录」沿用旧链接不会把剩余有效期重新计时
+            // 定制：只有链接内容真正变化时才刷新入库时间（倒计时起点）；
+            // 点「更新记录」沿用缓存里的旧链接不会重置剩余有效期
             string? existingUrl = dapper.QueryFirstOrDefault<string>(
                 "SELECT Url FROM GachaLogUrl WHERE Uid = @uid AND GameBiz = 'hk4eugc' LIMIT 1;",
                 new { uid });
-            if (forceRefreshTime || !string.Equals(existingUrl, url, StringComparison.Ordinal))
+            if (!string.Equals(existingUrl, url, StringComparison.Ordinal))
             {
                 dapper.Execute("INSERT OR REPLACE INTO GachaLogUrl (GameBiz, Uid, Url, Time) VALUES (@GameBiz, @Uid, @Url, @Time);", new GachaLogUrl("hk4eugc", uid, url));
                 AuthkeyExpireHelper.Clear("hk4eugc");
             }
         }
         return uid;
-    }
-
-
-    /// <summary>定制：估算已过期但服务端实测仍可用时，持久化纠正入库时间，避免重启后倒计时回跳。</summary>
-    public virtual void RefreshGachaLogUrlTime(long uid, DateTime now)
-    {
-        using var dapper = DatabaseService.CreateConnection();
-        dapper.Execute("UPDATE GachaLogUrl SET Time = @now WHERE Uid = @uid AND GameBiz = 'hk4eugc';",
-                       new { now, uid });
     }
 
 

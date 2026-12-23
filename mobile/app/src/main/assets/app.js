@@ -190,22 +190,15 @@ function applyRemote(remote, baseline) {
   for (const [name, remoteRows] of Object.entries(remote.tables || {})) {
     if (EXCLUDED.has(name)) continue;
     const localRows = store.tables[name] || [];
-    // 抽卡链接以电脑端为准；同一条链接若本地已有更晚的校准起点，不回退成更早时间，防止倒计时突然回跳
+    // 抽卡链接及其入库时间完全以电脑端为准；链接变化时清除本地过期标记
     if (name === 'GachaLogUrl') {
-      const lk = r => String(r.GameBiz) + '|' + String(r.Uid);
-      const localMap = new Map(localRows.map(r => [lk(r), r]));
-      const merged = remoteRows.map(r => {
-        const old = localMap.get(lk(r));
-        if (old && String(old.Url) === String(r.Url) && String(old.Time || '') > String(r.Time || '')) return old;
-        return r;
-      });
       for (const g of GAMES) {
         const a = localRows.find(r => r.GameBiz === g.key)?.Url;
-        const b = merged.find(r => r.GameBiz === g.key)?.Url;
+        const b = remoteRows.find(r => r.GameBiz === g.key)?.Url;
         if (a !== b) delete expireCalib[g.key];
       }
-      if (JSON.stringify(localRows) !== JSON.stringify(merged)) {
-        store.tables[name] = merged; changed = true;
+      if (JSON.stringify(localRows) !== JSON.stringify(remoteRows)) {
+        store.tables[name] = remoteRows; changed = true;
       }
       continue;
     }
@@ -254,11 +247,10 @@ function setUpdateBusy(busy, text) {
     st._originHtml = null;
   }
 }
-// 链接本身不携带可读的到期时刻：URL 里的 timestamp 不是 authkey 的有效期起点
-// （实测 12-02 的 timestamp 链接在 12-23 仍能拉到新记录），authkey 是服务端加密串，
-// 官方接口也不返回到期时间。因此以链接入库时间为起点 + 24 小时估算，
-// 再用服务端真实请求结果校准：报 Authkey Timeout 立即标过期；
-// 若估算已过期但实际仍可用，则把入库时间持久化更新为当前时间，避免重启/同步后回跳。
+// 链接本身不携带可读的到期时刻：URL 里的 timestamp 不是 authkey 的有效期起点，
+// authkey 是服务端加密串，官方接口也不返回到期时间。因此以链接入库时间为起点 + 24 小时估算，
+// 报 Authkey Timeout 立即标过期；只有链接内容真正变化时才刷新入库时间，
+// 单纯点「更新记录」沿用旧链接不会重置剩余有效期。
 const expireCalib = {};
 function isAuthkeyInvalid(data) {
   const code = Number(data?.retcode);
@@ -515,19 +507,8 @@ async function updateGachaFromUrl(url, biz) {
     toast(`${game.label}链接已过期，请在游戏内重开一次祈愿历史记录后更新`);
     return;
   }
-  // 服务端已确认这条链接此刻有效：若估算显示已过期，持久化纠正倒计时起点，不重置未过期的倒计时
+  // 服务端确认链接可用时仅清除内存过期标记，不改写链接入库时间（倒计时起点不变）
   delete expireCalib[biz];
-  const curUrlRow = currentGameUrl(game);
-  if (curUrlRow && remainText(curUrlRow.Time, curUrlRow.Url, biz) === '链接已过期') {
-    const d = new Date(), p = n => String(n).padStart(2, '0');
-    const nowStr = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}`;
-    const list = store.tables.GachaLogUrl || (store.tables.GachaLogUrl = []);
-    const hit = list.find(r => r.GameBiz === biz && String(r.Url) === String(curUrlRow.Url));
-    if (hit) hit.Time = nowStr;
-    else list.push({ ...curUrlRow, Time: nowStr });
-    saveStore();
-    render();
-  }
   if (!all.length) { toast('未获取到记录，链接可能已过期或网络不同'); return; }
   setUpdateBusy(true, '正在整理记录…');
   const urlUid = new URL(url).searchParams.get('uid');

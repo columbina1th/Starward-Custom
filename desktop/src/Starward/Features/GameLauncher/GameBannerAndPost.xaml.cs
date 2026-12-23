@@ -1,17 +1,20 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using Dapper;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Starward.Core.HoYoPlay;
+using Starward.Features.Database;
 using Starward.Features.ViewHost;
 using Starward.GameInstall;
 using Starward.Helpers;
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Vanara.PInvoke;
 using Windows.System;
@@ -171,19 +174,59 @@ public sealed partial class GameBannerAndPost : UserControl
     {
         try
         {
+            // 先立即显示本地缓存，避免启动或切换游戏时公告卡短暂空白
+            var cached = TryLoadCachedGameContent();
+            ApplyGameContent(cached);
+
             var content = await _hoYoPlayService.GetGameContentAsync(CurrentGameId);
-            if (content is null || !AppConfig.EnableBannerAndPost)
+            if (content is null)
             {
-                ShowBannerAndPost = false;
+                if (cached is null) ShowBannerAndPost = false;
                 return;
             }
-            Banners = content.Banners;
-            PostGroups = GamePostGroup.FromGameContent(content);
-            ShowBannerAndPost = true;
+            ApplyGameContent(content);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Get game launcher content ({CurrentGameId})", CurrentGameId);
+            if (TryLoadCachedGameContent() is null) ShowBannerAndPost = false;
+        }
+    }
+
+
+
+    private void ApplyGameContent(GameContent? content)
+    {
+        if (content is null || !AppConfig.EnableBannerAndPost)
+        {
+            ShowBannerAndPost = false;
+            return;
+        }
+        Banners = content.Banners;
+        PostGroups = GamePostGroup.FromGameContent(content);
+        ShowBannerAndPost = true;
+    }
+
+
+
+    /// <summary>从本地 SQLite 缓存读取上次成功获取的轮播图和公告，网络慢或失败时也保证卡片不空白。</summary>
+    private GameContent? TryLoadCachedGameContent()
+    {
+        if (CurrentGameId is null) return null;
+        try
+        {
+            using var dapper = DatabaseService.CreateConnection();
+            string? json = dapper.QueryFirstOrDefault<string>(
+                "SELECT Value FROM CacheEntry WHERE Key = @key LIMIT 1;",
+                new { key = $"v2:GameContent_{CurrentGameId.Id}" });
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("Value", out var value)) return null;
+            return value.Deserialize<GameContent>(AppConfig.JsonSerializerOptions);
+        }
+        catch
+        {
+            return null;
         }
     }
 

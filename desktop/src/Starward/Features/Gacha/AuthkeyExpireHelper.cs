@@ -8,10 +8,8 @@ namespace Starward.Features.Gacha;
 /// 定制：解析抽卡链接 authkey 的剩余有效期。
 /// 链接本身不携带可读的到期时刻：URL 里的 timestamp 不是 authkey 的有效期起点，
 /// authkey 为服务端加密串，官方接口也不返回到期时间。因此以链接入库时间为起点 + 24 小时估算，
-/// 并用服务端真实请求结果校准：报 Authkey Timeout 立即标过期；
-/// 若估算已过期但实际仍可用，则把该链接入库时间持久化更新为当前时间，避免重启后倒计时回跳。
-/// 只有链接内容真正变化、或从游戏内重新读取到链接时才会刷新入库时间，
-/// 单纯点「更新记录」沿用旧链接不会重置未过期的倒计时。
+/// 服务端报 Authkey Timeout 立即标过期。
+/// 只有链接内容真正变化才会刷新入库时间；单纯点「更新记录」沿用旧链接不会重置倒计时。
 /// </summary>
 public static class AuthkeyExpireHelper
 {
@@ -46,18 +44,6 @@ public static class AuthkeyExpireHelper
         }
         catch { }
         return null;
-    }
-
-    /// <summary>估算是否已被判定过期（用于决定是否把确认有效的时间持久化）。</summary>
-    public static bool IsEstimatedExpired(DateTime? updateTime, long? fallbackTimestamp = null)
-    {
-        DateTime? start = updateTime;
-        if (start is null && fallbackTimestamp is > 0)
-        {
-            try { start = DateTimeOffset.FromUnixTimeSeconds(fallbackTimestamp.Value).LocalDateTime; }
-            catch { }
-        }
-        return start is null || start.Value.AddHours(ValidHours) <= DateTime.Now;
     }
 
     /// <summary>按入库时间格式化剩余时间文本；没有入库时间时再用 URL 时间戳兜底。</summary>
