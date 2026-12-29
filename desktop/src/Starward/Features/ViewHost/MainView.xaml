@@ -16,7 +16,9 @@
 
     <Grid>
 
-        <sfb:AppBackground x:Name="AppBackground" CurrentGameId="{x:Bind CurrentGameId}" />
+        <!-- 定制：不再用 x:Bind 推送 CurrentGameId（绑定更新晚于页面导航，会导致旧背景/旧标题层
+             一瞬间带到新游戏界面）。改由 MainView.CurrentGameId setter 在导航前同步推送。 -->
+        <sfb:AppBackground x:Name="AppBackground" />
 
 
         <Border Width="56"

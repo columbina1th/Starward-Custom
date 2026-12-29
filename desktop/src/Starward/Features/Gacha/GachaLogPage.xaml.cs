@@ -128,6 +128,7 @@ public sealed partial class GachaLogPage : PageBase
     private DispatcherTimer? _authkeyExpireTimer;
     private DateTime? _authkeyUpdateTime;
     private long? _authkeyTimestamp;
+    private long? _authkeyUid;
 
 
     [ObservableProperty]
@@ -144,17 +145,18 @@ public sealed partial class GachaLogPage : PageBase
         try
         {
             string? url = null;
-            if (SelectUid is > 0)
+            _authkeyUid = SelectUid is > 0 ? SelectUid : null;
+            if (_authkeyUid is > 0)
             {
-                url = _gachaLogService?.GetGachaLogUrlByUid(SelectUid.Value);
-                _authkeyUpdateTime = _gachaLogService?.GetGachaLogUrlTimeByUid(SelectUid.Value);
+                url = _gachaLogService?.GetGachaLogUrlByUid(_authkeyUid.Value);
+                _authkeyUpdateTime = _gachaLogService?.GetGachaLogUrlTimeByUid(_authkeyUid.Value);
             }
             else
             {
                 _authkeyUpdateTime = null;
             }
             _authkeyTimestamp = AuthkeyExpireHelper.GetTimestamp(url);
-            AuthkeyExpireText = AuthkeyExpireHelper.FormatRemainText(_authkeyUpdateTime, _authkeyTimestamp, CurrentGameBiz.ToString());
+            AuthkeyExpireText = AuthkeyExpireHelper.FormatRemainText(_authkeyUpdateTime, _authkeyTimestamp, CurrentGameBiz.ToString(), _authkeyUid);
         }
         catch (Exception ex)
         {
@@ -170,10 +172,7 @@ public sealed partial class GachaLogPage : PageBase
         {
             Interval = TimeSpan.FromMinutes(1),
         };
-        _authkeyExpireTimer.Tick += (_, _) =>
-        {
-            AuthkeyExpireText = AuthkeyExpireHelper.FormatRemainText(_authkeyUpdateTime, _authkeyTimestamp, CurrentGameBiz.ToString());
-        };
+        _authkeyExpireTimer.Tick += (_, _) => RefreshAuthkeyExpire();
         _authkeyExpireTimer.Start();
     }
 
@@ -498,6 +497,7 @@ public sealed partial class GachaLogPage : PageBase
         try
         {
             string? url = null;
+            DateTime? cacheWriteTime = null;
             if (param is "cache")
             {
                 if (SelectUid is null or 0)
@@ -522,6 +522,7 @@ public sealed partial class GachaLogPage : PageBase
                     return;
                 }
                 url = _gachaLogService.GetGachaLogUrlFromWebCache(CurrentGameBiz, path);
+                cacheWriteTime = GachaLogService.GetCacheWriteTime(CurrentGameBiz, path);
                 if (string.IsNullOrWhiteSpace(url))
                 {
                     // 无法找到 URL，请在游戏中打开抽卡记录页面
@@ -542,7 +543,7 @@ public sealed partial class GachaLogPage : PageBase
                     return;
                 }
             }
-            await UpdateGachaLogInternalAsync(url, param is "all", param is not "cache");
+            await UpdateGachaLogInternalAsync(url, param is "all", cacheWriteTime is not null, cacheWriteTime);
         }
         catch (Exception ex)
         {
@@ -554,11 +555,12 @@ public sealed partial class GachaLogPage : PageBase
 
 
 
-    private async Task UpdateGachaLogInternalAsync(string url, bool all = false, bool forceRefreshTime = false)
+    private async Task UpdateGachaLogInternalAsync(string url, bool all = false, bool forceRefreshTime = false, DateTime? cacheWriteTime = null)
     {
+        long uid = 0;
         try
         {
-            var uid = await _gachaLogService.GetUidFromGachaLogUrl(url, forceRefreshTime);
+            uid = await _gachaLogService.GetUidFromGachaLogUrl(url, forceRefreshTime, cacheWriteTime);
             var cancelSource = new CancellationTokenSource();
             var button = new Button
             {
@@ -597,7 +599,7 @@ public sealed partial class GachaLogPage : PageBase
                 }
                 SelectUid = uid;
             }
-            AuthkeyExpireHelper.Clear(CurrentGameBiz.ToString());
+            AuthkeyExpireHelper.Clear(CurrentGameBiz.ToString(), uid > 0 ? uid : SelectUid);
             RefreshAuthkeyExpire();
         }
         catch (TaskCanceledException)
@@ -612,7 +614,7 @@ public sealed partial class GachaLogPage : PageBase
             {
                 // authkey timeout
                 // 请在游戏中打开抽卡记录页面后再重试
-                AuthkeyExpireHelper.MarkExpired(CurrentGameBiz.ToString());
+                AuthkeyExpireHelper.MarkExpired(CurrentGameBiz.ToString(), uid > 0 ? uid : SelectUid);
                 RefreshAuthkeyExpire();
                 errorCount++;
                 if (errorCount > 1 && IsGachaCacheFileExists())

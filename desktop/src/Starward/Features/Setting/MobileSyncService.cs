@@ -36,7 +36,7 @@ internal sealed class MobileSyncEngine
 {
     // 同步中转地址由程序内置，用户无需填写；上线后在此写入公网地址即可，
     // 旧配置里 ServerUrl 为空时会自动套用该默认值。
-    public const string DefaultServerUrl = "https://example.com/starward-sync/";
+    public const string DefaultServerUrl = "https://starward-sync-relay.app.workbuddy.host/?sharecode=UV57BYJVXO";
 
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
     {

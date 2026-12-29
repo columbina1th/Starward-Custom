@@ -12,7 +12,7 @@ Windows 桌面端和 Android 手机端的启动器。原版是 [Scighost 的 Sta
 
 [Release](../../releases) 里有打包好的成品：
 
-- `Starward-v0.19.6-1-win-x64.zip`：桌面端，解压后运行根目录的 `Starward.exe`
+- `Starward-v0.19.6-2-win-x64.zip`：桌面端，解压后运行根目录的 `Starward.exe`
 - `StarwardCompanion.apk`：手机端，直接装
 
 ## 自己编译

@@ -9,6 +9,7 @@ using Starward.Core.Localization;
 using Starward.Features.Database;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -50,23 +51,55 @@ internal class GenshinBeyondGachaService
         return GenshinBeyondGachaClient.GetGachaUrlFromWebCache(gameBiz, path);
     }
 
+    /// <summary>定制：取游戏缓存文件的最后写入时间，用于识别用户在游戏里重新打开了抽卡记录页。</summary>
+    /// <summary>定制：只取承载抽卡页面请求的 data_2 写入时间，不把 data_1 静态资源写盘算作打开历史页。</summary>
+    public static DateTime? GetCacheWriteTime(GameBiz gameBiz, string path)
+    {
+        try
+        {
+            var file = GenshinBeyondGachaClient.GetGachaCacheFilePath(gameBiz, path);
+            return File.Exists(file) ? File.GetLastWriteTime(file) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
 
-    public virtual async Task<long> GetUidFromGachaLogUrl(string url, bool forceRefreshTime = false)
+
+    public virtual async Task<long> GetUidFromGachaLogUrl(string url, bool forceRefreshTime = false, DateTime? cacheWriteTime = null)
     {
         long uid = await _client.GetUidByGachaUrlAsync(url);
         if (uid > 0)
         {
             using var dapper = DatabaseService.CreateConnection();
-            // 定制：只有链接内容真正变化时才刷新入库时间（倒计时起点）；
-            // 点「更新记录」沿用缓存里的旧链接不会重置剩余有效期
-            string? existingUrl = dapper.QueryFirstOrDefault<string>(
-                "SELECT Url FROM GachaLogUrl WHERE Uid = @uid AND GameBiz = 'hk4eugc' LIMIT 1;",
+            // 定制：链接内容变了，或游戏缓存因重新打开抽卡记录页而更新时，刷新倒计时起点；
+            // 单纯点「更新记录」沿用旧链接且缓存未变则保持计时。每个 UID 独立维护。
+            var existing = dapper.QueryFirstOrDefault<GachaLogUrl>(
+                "SELECT * FROM GachaLogUrl WHERE Uid = @uid AND GameBiz = 'hk4eugc' LIMIT 1;",
                 new { uid });
-            if (!string.Equals(existingUrl, url, StringComparison.Ordinal))
+            if (existing is null)
             {
-                dapper.Execute("INSERT OR REPLACE INTO GachaLogUrl (GameBiz, Uid, Url, Time) VALUES (@GameBiz, @Uid, @Url, @Time);", new GachaLogUrl("hk4eugc", uid, url));
-                AuthkeyExpireHelper.Clear("hk4eugc");
+                dapper.Execute("INSERT OR REPLACE INTO GachaLogUrl (GameBiz, Uid, Url, Time) VALUES (@GameBiz, @Uid, @Url, @Time);",
+                               new GachaLogUrl("hk4eugc", uid, url));
+                _logger.LogInformation("Ugc gacha log url inserted, uid={uid}", uid);
+            }
+            else if (!string.Equals(existing.Url, url, StringComparison.Ordinal))
+            {
+                dapper.Execute("UPDATE GachaLogUrl SET Url = @url, Time = @time WHERE Uid = @uid AND GameBiz = 'hk4eugc';",
+                               new { url, time = DateTime.Now, uid });
+                _logger.LogInformation("Ugc gacha log url changed, timer refreshed, uid={uid}", uid);
+            }
+            else if (cacheWriteTime is DateTime cwt && cwt > existing.Time)
+            {
+                dapper.Execute("UPDATE GachaLogUrl SET Time = @time WHERE Uid = @uid AND GameBiz = 'hk4eugc';",
+                               new { time = DateTime.Now, uid });
+                _logger.LogInformation("Ugc gacha cache updated, timer refreshed, uid={uid}", uid);
+            }
+            else
+            {
+                _logger.LogInformation("Ugc gacha log url unchanged, timer kept, uid={uid}", uid);
             }
         }
         return uid;

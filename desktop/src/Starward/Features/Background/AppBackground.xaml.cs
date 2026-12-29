@@ -69,20 +69,34 @@ public sealed partial class AppBackground : UserControl
 
 
 
+    /// <summary>切游戏时由 MainView.CurrentGameId setter 同步调用，不依赖 x:Bind 的延迟更新。</summary>
+    public void SetGameId(GameId? gameId)
+    {
+        CurrentGameId = gameId!;
+    }
+
     public GameId CurrentGameId
     {
         get; set
         {
-            if (field is null)
+            // 定制：同值重复推送直接忽略，避免迟到的绑定更新再次取消/重启背景任务。
+            if (field is not null && Equals(field, value))
             {
-                field = value;
+                return;
+            }
+            bool firstInit = field is null;
+            field = value;
+            if (firstInit)
+            {
                 InitializeBackgroundImage();
             }
-            field = value;
-            // 取色世代 +1，标记当前归属游戏：任何后台取色任务写画刷前都要校验这两项，
-            // 只有最新世代、且属于当前游戏的任务才允许写入，避免旧任务串色。
+            // 取色世代 +1，标记当前归属游戏：任何后台取色/背景/标题层任务写入前都要校验这两项，
+            // 只有最新世代、且属于当前游戏的任务才允许写入，避免旧任务串色、串背景、串标题。
             Interlocked.Increment(ref _colorGeneration);
             _colorOwnerGameId = value;
+            // 切游戏瞬间先撤掉旧标题层：底图常驻层保持上一张不露纯色，
+            // 但绝不能让上一款游戏的标题层叠到新游戏背景上（一瞬间串标题的来源）。
+            ThemeImageSource = null;
             // 切换瞬间同步把该游戏缓存色刷到画刷（只写画刷、不发消息，避免绑定链重入崩溃），
             // 颜色即时跟随；后台取色完成后再走完整链路精调并更新标题栏符号。
             AccentColorHelper.AccentDiag($"=== CurrentGameId setter -> {value} cached={AppConfig.GetAccentColor(value)} gen={_colorGeneration} ===");
@@ -179,6 +193,8 @@ public sealed partial class AppBackground : UserControl
             return;
         }
         long seq = ++_bgSwapSeq;
+        // 捕获本次切换对应的底图解码信号：旧切换请求的 commit 绝不能提前放行新请求的标题层。
+        var signalAtRequest = _backgroundDecodedSignal;
         string? uri = (source as BitmapImage)?.UriSource?.ToString();
         Image? targetImg = null;
         bool cached = uri is not null && _readyBgUris.Contains(uri) && _decodedBgLayers.TryGetValue(uri, out targetImg);
@@ -213,13 +229,23 @@ public sealed partial class AppBackground : UserControl
             SetVisibleBackgroundLayer(target);
             // 底图常驻层已真正提交显示，放行标题层；预热过的 BitmapImage 再次绑定不会再触发 ImageOpened，
             // 标题层必须等这里的信号，否则每次都要白等 2 秒超时才出现。
-            _backgroundDecodedSignal?.TrySetResult(true);
+            if (ReferenceEquals(signalAtRequest, _backgroundDecodedSignal))
+            {
+                signalAtRequest?.TrySetResult(true);
+            }
             AccentColorHelper.AccentDiag($"BG_LAYER_SWAP -> {(uri is null ? "VIDEO" : Path.GetFileName(uri))} cached={cached} seq={seq} game={CurrentGameId}");
         }
 
-        if (cached)
+        bool warmed = source is BitmapImage warm && _warmedBitmaps.Contains(warm);
+        if (cached || warmed)
         {
-            // 该图已解码常驻，瞬时切换，零等待、零重新解码。
+            // 该图已解码常驻，或已离屏预热成热图：直接绑定热图本身、瞬时提交，
+            // 不再另建 BitmapImage 重复解码，也不等 ImageOpened（可能不触发），
+            // 杜绝「页面与配色已切到新游戏、底图仍停在上一款游戏」的串背景。
+            if (!cached)
+            {
+                target.Source = source;
+            }
             commit();
             return;
         }
@@ -230,9 +256,9 @@ public sealed partial class AppBackground : UserControl
         failed = (_, _) => { target.ImageOpened -= opened; target.ImageFailed -= failed; commit(); };
         target.ImageOpened += opened;
         target.ImageFailed += failed;
-        // 首次解码时旧可见层保持不动，新层在隐藏状态解码完成后才交换；
-        // 用全新 BitmapImage 实例确保 ImageOpened 必触发（已打开过的实例不会再次触发）。
-        target.Source = uri is not null ? new BitmapImage(new Uri(uri)) : source;
+        // 首次绑定冷图时旧可见层保持不动，新层在隐藏状态解码完成后才交换；
+        // 直接复用传入的 ImageSource，不再新建 BitmapImage 重复解码。
+        target.Source = source;
 
         // 超时兜底：ImageOpened 因任何原因未触发时仍完成交换，不让界面停在旧图
         _ = Task.Run(async () =>
@@ -251,6 +277,10 @@ public sealed partial class AppBackground : UserControl
     // 打断前一个解码 → 那张图绑到主图后显示为空 → 露出兜底纯色（终末地大图最易踩中）。
     // 用信号量串行化整个预热过程，保证同一时刻只有一张图在用 WarmupImage 解码。
     private readonly SemaphoreSlim _warmupLock = new(1, 1);
+
+    // 已离屏解码完成的热图集合：绑定这些图时无需再新建 BitmapImage 重复解码、也无需等 ImageOpened，
+    // 直接同步提交可见层，消除「页面和侧边栏已切到新游戏、底图还停在上一款游戏」的串背景窗口。
+    private readonly HashSet<BitmapImage> _warmedBitmaps = new(ReferenceEqualityComparer.Instance);
 
     private async Task<BitmapImage> CreateWarmBitmapImageAsync(string file, CancellationToken token = default)
     {
@@ -287,6 +317,7 @@ public sealed partial class AppBackground : UserControl
             bitmap.ImageFailed -= failed;
             // 解码完成后立刻从离屏控件摘下，避免它长期持有这张图；图本身由缓存/主图持有。
             WarmupImage.Source = null;
+            _warmedBitmaps.Add(bitmap);
         }
         catch
         {
@@ -350,6 +381,16 @@ public sealed partial class AppBackground : UserControl
             return false;
         }
         if (!_backgroundCache.TryGetValue(gameId.ToString(), out var cache) || cache.BackgroundImage is null)
+        {
+            return false;
+        }
+        // 底图若不在常驻已解码层里（被 8 层上限淘汰等），走下方异步提交流程，
+        // 绝不能先设标题、再等底图解码，否则标题会一瞬间叠在上一款游戏的背景上。
+        string? cachedUri = (cache.BackgroundImage as BitmapImage)?.UriSource?.ToString();
+        // 预加载缓存的热图从未走过 SwapBackgroundLayer，不在常驻层映射里；
+        // 只要它是已离屏预热解码的热图，同样允许命中并同步提交显示。
+        bool warmed = cache.BackgroundImage is BitmapImage warm && _warmedBitmaps.Contains(warm);
+        if (!warmed && (cachedUri is null || !_readyBgUris.Contains(cachedUri) || !_decodedBgLayers.ContainsKey(cachedUri)))
         {
             return false;
         }
@@ -631,14 +672,23 @@ public sealed partial class AppBackground : UserControl
     // 露出 XAML 里的 SidebarAcrylicBrush 纯色（终末地自定义大图解码慢，最容易踩中，
     // 表现为“切游戏回到终末地抽卡页，背景变成整片土黄纯色”）。
     // 只在底图确实为 null 时恢复，绝不覆盖后续任务可能已经设好的新图。
-    private void RestoreBackgroundAfterCancel()
+    private void RestoreBackgroundAfterCancel(int gen, GameId? owner)
     {
-        if (BackgroundImageSource is not null || CurrentGameId is null)
+        // 只有当前世代/当前游戏才允许兜底恢复：切走后的旧任务取消绝不能把上一张图顶到新界面上。
+        if (BackgroundImageSource is not null || CurrentGameId is null
+            || !IsCurrentColorTask(owner, gen, CancellationToken.None))
         {
             return;
         }
         try
         {
+            // 优先复用该游戏已解码的热图，避免新建未预热的 BitmapImage 造成 0.1 秒串背景。
+            if (_backgroundCache.TryGetValue(CurrentGameId.ToString(), out var cache) && cache.BackgroundImage is not null)
+            {
+                BackgroundImageSource = cache.BackgroundImage;
+                AccentColorHelper.AccentDiag($"RestoreBackgroundAfterCancel -> {CurrentGameId} (cached warm image)");
+                return;
+            }
             string? file = BackgroundService.GetLastAppBackgroundFile(CurrentGameId);
             if (file is not null)
             {
@@ -789,7 +839,7 @@ public sealed partial class AppBackground : UserControl
             // SetImageBackgroundAsync 内的 DisposeVideoResource 已把 BackgroundImageSource 置空，
             // 若此处直接吞掉，底图会永久停在 null → 露出兜底纯色（终末地抽卡页整片土黄）。
             // 这里立即用本地缓存图把底图恢复回来，保证任何取消路径都有图垫底。
-            RestoreBackgroundAfterCancel();
+            RestoreBackgroundAfterCancel(gen, owner);
         }
         catch (COMException ex) when (ex.HResult == -2003292277)
         {
@@ -848,7 +898,7 @@ public sealed partial class AppBackground : UserControl
             // 视频背景由播放器逐帧提供 CanvasImageSource，初始为 null 属正常，不在此列。
             if (!IsVideoPlaying && BackgroundImageSource is null)
             {
-                RestoreBackgroundAfterCancel();
+                RestoreBackgroundAfterCancel(gen, owner);
             }
         }
     }
@@ -948,7 +998,19 @@ public sealed partial class AppBackground : UserControl
         GameId? owner = _colorOwnerGameId;
         if (_lastBackgroundFile == file)
         {
-            return;
+            // 只有该文件对应的底图确实已是当前可见层时才跳过；
+            // 否则（中途被其他任务改过可见层）必须重新绑定，避免一直停在上一款游戏的背景。
+            if (Uri.TryCreate(file, UriKind.Absolute, out Uri? fileUri))
+            {
+                string fileUriText = fileUri.ToString();
+                string? visibleUri = (_visibleBgLayer?.Source as BitmapImage)?.UriSource?.ToString();
+                if (string.Equals(visibleUri, fileUriText, StringComparison.OrdinalIgnoreCase)
+                    && _decodedBgLayers.TryGetValue(fileUriText, out Image? shownLayer)
+                    && ReferenceEquals(shownLayer, _visibleBgLayer))
+                {
+                    return;
+                }
+            }
         }
         // 根治纯色空窗（录屏证实：顶部快速切游戏时每次都先闪一段随主题色变化的纯色）：
         // 旧实现一进来就 DisposeVideoResource() 把主图 Source 清成 null，再 await 离屏预热，
@@ -966,9 +1028,12 @@ public sealed partial class AppBackground : UserControl
         // 保证视觉顺序永远是"背景先、标题后叠加"，不受两图解码快慢影响。
         // 定制：先离屏解码成热图再绑定主图，消除切游戏时 0.1 秒解码空窗（串背景/闪/不及时）。
         var backgroundBitmap = await CreateWarmBitmapImageAsync(file, cancellationToken);
-        if (cancellationToken.IsCancellationRequested)
+        // 预热可能等待锁或解码：完成后必须再验一次归属世代，
+        // 否则切到别的游戏后，旧任务的底图会有一瞬间顶掉新游戏画面。
+        if (!IsCurrentColorTask(owner, gen, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            throw new OperationCanceledException();
         }
         // 预热完成后，在同一个 UI 同步块里先停旧视频、再立刻把热图设给主图。
         // DisposeVideoResource 内部虽会把 BackgroundImageSource 置 null，但紧接着同步设回热图，
@@ -1021,16 +1086,19 @@ public sealed partial class AppBackground : UserControl
     /// </summary>
     private async Task SetThemeImageAsync(GameBackground gameBackground, CancellationToken cancellationToken, Task<string>? prefetchedDownload = null)
     {
+        // 进入时锁定取色/界面世代快照，写标题层前校验，防止快速切换时旧标题层覆盖新界面。
+        int gen = Volatile.Read(ref _colorGeneration);
+        GameId? owner = _colorOwnerGameId;
         string? url = gameBackground.Theme?.Url;
         if (string.IsNullOrWhiteSpace(url))
         {
             prefetchedDownload = null; // 无标题层时无需等待可能的下载任务
-            ThemeImageSource = null;
+            if (IsCurrentColorTask(owner, gen, cancellationToken))
+            {
+                ThemeImageSource = null;
+            }
             return;
         }
-        // 进入时锁定取色/界面世代快照，写标题层前校验，防止快速切换时旧标题层覆盖新界面。
-        int gen = Volatile.Read(ref _colorGeneration);
-        GameId? owner = _colorOwnerGameId;
         try
         {
             // 标题层若已与底图并行下载，直接取结果，避免二次走 GetBackgroundFileAsync。
@@ -1043,7 +1111,14 @@ public sealed partial class AppBackground : UserControl
                 return;
             }
             // 标题层同样预热解码成热图，和底图一起即时呈现，避免切游戏时标题晚蹦出。
-            ThemeImageSource = await CreateWarmBitmapImageAsync(file, cancellationToken);
+            var themeBitmap = await CreateWarmBitmapImageAsync(file, cancellationToken);
+            // 预热期间可能已经切到另一个游戏：写标题层前必须再验一次世代与归属，
+            // 否则旧游戏的标题层会有一瞬间叠到新游戏背景上。
+            if (cancellationToken.IsCancellationRequested || !IsCurrentColorTask(owner, gen, cancellationToken))
+            {
+                return;
+            }
+            ThemeImageSource = themeBitmap;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

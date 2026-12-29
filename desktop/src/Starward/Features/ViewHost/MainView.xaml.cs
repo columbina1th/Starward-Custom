@@ -47,10 +47,19 @@ public sealed partial class MainView : UserControl
 
     private readonly HoYoPlayService _hoYoPlayService = AppConfig.GetService<HoYoPlayService>();
 
-    private readonly WindowsDeviceFpService _windowsDeviceFpService = AppConfig.GetService<WindowsDeviceFpService>();
 
-
-    public GameId? CurrentGameId { get; private set => SetProperty(ref field, value); }
+    public GameId? CurrentGameId
+    {
+        get; private set
+        {
+            if (SetProperty(ref field, value))
+            {
+                // 定制：切游戏时同步把新游戏推给背景层，早于页面导航；
+                // 避免 x:Bind 延迟导致上一款游戏的背景/标题层一瞬间带到新界面。
+                Starward.Features.Background.AppBackground.Current?.SetGameId(value);
+            }
+        }
+    }
 
     public LauncherConfigModel? CurrentLauncherConfig { get; private set => SetProperty(ref field, value); }
 
@@ -83,6 +92,8 @@ public sealed partial class MainView : UserControl
                 gameId = new GameId(id, GameBiz.bh3_global);
             }
         }
+        // 首次无条件推一次（含 gameId 为 null 的未选游戏场景），初始化背景层。
+        Starward.Features.Background.AppBackground.Current?.SetGameId(gameId);
         CurrentGameId = gameId;
         CurrentLauncherConfig = LauncherConfigModel.FromId(GameSwitcher.CurrentGameIcon?.LauncherId);
         UpdateNavigationView();
@@ -755,7 +766,6 @@ public sealed partial class MainView : UserControl
             UpdateHypFlyoutLayout();
             if (CurrentLauncherConfig?.CanLogin ?? false)
             {
-                _ = _windowsDeviceFpService.InitializeDeviceFpAsync(CurrentLauncherConfig.Region);
                 PassportUsers = new(PassportService.GetPassportUserInfos(CurrentLauncherConfig.Region));
                 if (PassportUsers.Count > 0)
                 {
