@@ -190,12 +190,23 @@ function applyRemote(remote, baseline) {
   for (const [name, remoteRows] of Object.entries(remote.tables || {})) {
     if (EXCLUDED.has(name)) continue;
     const localRows = store.tables[name] || [];
-    // 抽卡链接及其入库时间完全以电脑端为准；链接变化时清除本地过期标记
+    // 抽卡链接及其入库时间完全以电脑端为准；按每个 (游戏, UID) 独立比对 authkey 变化并清过期标记
+    // 游戏 WebCache 截取出的整串链接尾部长度会变动，只比对 authkey 才能避免误判换新链接
     if (name === 'GachaLogUrl') {
-      for (const g of GAMES) {
-        const a = localRows.find(r => r.GameBiz === g.key)?.Url;
-        const b = remoteRows.find(r => r.GameBiz === g.key)?.Url;
-        if (a !== b) delete expireCalib[g.key];
+      const identityOf = u => {
+        const m = String(u || '').match(/[?&]authkey=([^&\s"\x00]+)/);
+        return m && m[1].length >= 32 ? m[1].slice(0, 96) : String(u || '');
+      };
+      const urlOf = rows => Object.fromEntries((rows || [])
+        .filter(r => r && r.GameBiz != null)
+        .map(r => [`${r.GameBiz}:${r.Uid ?? ''}`, identityOf(r.Url)]));
+      const before = urlOf(localRows);
+      const after = urlOf(remoteRows);
+      for (const k of Object.keys({ ...before, ...after })) {
+        if (before[k] !== after[k]) {
+          const i = k.indexOf(':');
+          delete expireCalib[expireKey(k.slice(0, i), k.slice(i + 1))];
+        }
       }
       if (JSON.stringify(localRows) !== JSON.stringify(remoteRows)) {
         store.tables[name] = remoteRows; changed = true;
@@ -252,13 +263,16 @@ function setUpdateBusy(busy, text) {
 // 报 Authkey Timeout 立即标过期；只有链接内容真正变化时才刷新入库时间，
 // 单纯点「更新记录」沿用旧链接不会重置剩余有效期。
 const expireCalib = {};
+function expireKey(biz, uid) {
+  return `${biz || ''}:${uid ?? ''}`;
+}
 function isAuthkeyInvalid(data) {
   const code = Number(data?.retcode);
   const msg = String(data?.message || '');
   return code === -101 || /authkey.*(timeout|expire|invalid)|authkey\s*超时|链接已过期|登录已过期/i.test(msg);
 }
-function remainText(timeStr, url, biz) {
-  if (biz && expireCalib[biz]) return '链接已过期';
+function remainText(timeStr, url, biz, uid) {
+  if (biz && expireCalib[expireKey(biz, uid)]) return '链接已过期';
   let start = null;
   if (timeStr) {
     const t = new Date(String(timeStr).replace(' ', 'T')).getTime();
@@ -280,12 +294,16 @@ function remainText(timeStr, url, biz) {
 }
 function currentGameUrl(g) {
   const rows = rowsOf('GachaLogUrl').filter(r => r.GameBiz === g.key);
+  // 多 UID 时链接与抽卡统计必须对应同一个账号
+  const uid = realUidFor(g);
+  const exact = uid ? rows.find(r => String(r.Uid ?? '') === uid) : null;
+  if (exact) return exact;
   rows.sort((a, b) => String(b.Time || '').localeCompare(String(a.Time || '')));
   return rows[0] || null;
 }
 function expireHtml(g) {
   const r = g.key === 'endfield' ? null : currentGameUrl(g);
-  const text = g.key === 'endfield' ? '终末地无需链接' : (r ? remainText(r.Time, r.Url, g.key) : '暂无链接');
+  const text = g.key === 'endfield' ? '终末地无需链接' : (r ? remainText(r.Time, r.Url, g.key, r.Uid) : '暂无链接');
   const kind = text === '链接已过期' ? 'err' : (text.startsWith('还剩') ? 'ok' : '');
   return `<div class="status ${kind}" id="expireText">${kind ? `<span class="dot ${kind}"></span>` : ''}${esc(text)}</div>`;
 }
@@ -455,6 +473,9 @@ async function updateGachaFromUrl(url, biz) {
   const prefix = game?.prefix || '';
   if (!prefix) { toast('终末地请点「更新记录」按钮登录鹰角账号后更新'); return; }
   const auth = authFromUrl(url);
+  let urlUid = '';
+  try { urlUid = new URL(url).searchParams.get('uid') || ''; } catch (_) {}
+  const uid = (urlUid && urlUid !== '0') ? strVal(urlUid) : realUidFor(game);
   const existing = cleanGachaRows(game.table, rowsOf(game.table));
   let maxLocalId = null;
   for (const r of existing) {
@@ -472,7 +493,7 @@ async function updateGachaFromUrl(url, biz) {
       let data = {};
       try { data = JSON.parse(res.body || '{}'); } catch (_) {}
       if (data.retcode !== 0) {
-        if (isAuthkeyInvalid(data)) { authkeyDead = true; expireCalib[biz] = true; }
+        if (isAuthkeyInvalid(data)) { authkeyDead = true; expireCalib[expireKey(biz, uid)] = true; }
         break;
       }
       const list = data.data?.list || [];
@@ -507,12 +528,10 @@ async function updateGachaFromUrl(url, biz) {
     toast(`${game.label}链接已过期，请在游戏内重开一次祈愿历史记录后更新`);
     return;
   }
-  // 服务端确认链接可用时仅清除内存过期标记，不改写链接入库时间（倒计时起点不变）
-  delete expireCalib[biz];
+  // 服务端确认链接可用时仅清除该账号的内存过期标记，不改写链接入库时间（倒计时起点不变）
+  delete expireCalib[expireKey(biz, uid)];
   if (!all.length) { toast('未获取到记录，链接可能已过期或网络不同'); return; }
   setUpdateBusy(true, '正在整理记录…');
-  const urlUid = new URL(url).searchParams.get('uid');
-  const uid = (urlUid && urlUid !== '0') ? strVal(urlUid) : realUidFor(game);
   const mapped = all.map(it => {
     const row = {
       Uid: uid, Id: strVal(it.id), Name: strVal(it.name), Time: strVal(it.time),

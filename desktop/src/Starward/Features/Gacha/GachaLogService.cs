@@ -120,8 +120,10 @@ internal abstract class GachaLogService
         if (uid > 0)
         {
             using var dapper = DatabaseService.CreateConnection();
-            // 定制：链接内容变了，或游戏缓存因重新打开抽卡记录页而更新时，刷新倒计时起点；
-            // 单纯点「更新记录」沿用旧链接且缓存未变则保持计时。每个 (GameBiz, Uid) 独立维护。
+            // 定制：只有 authkey 真正换了才刷新倒计时起点；游戏 WebCache 反复重写同一链接时
+            // 截取到的尾部长度会变动，不能按整串文本或 data_2 写入时间误判为新链接。
+            // 每个 (GameBiz, Uid) 独立维护；无法解析 authkey 时才退回整串文本与缓存时间兜底。
+            var currentIdentity = AuthkeyExpireHelper.GetLinkIdentity(url);
             var existing = dapper.QueryFirstOrDefault<GachaLogUrl>(
                 "SELECT * FROM GachaLogUrl WHERE Uid = @uid AND GameBiz = @GameBiz LIMIT 1;",
                 new { uid, GameBiz = CurrentGameBiz });
@@ -131,21 +133,18 @@ internal abstract class GachaLogService
                                new GachaLogUrl(CurrentGameBiz, uid, url));
                 _logger.LogInformation("Gacha log url inserted, biz={biz}, uid={uid}", CurrentGameBiz, uid);
             }
-            else if (!string.Equals(existing.Url, url, StringComparison.Ordinal))
+            else if (currentIdentity is not null
+                         ? !string.Equals(currentIdentity, AuthkeyExpireHelper.GetLinkIdentity(existing.Url), StringComparison.Ordinal)
+                         : !string.Equals(existing.Url, url, StringComparison.Ordinal)
+                           || (cacheWriteTime is DateTime cwt && cwt > existing.Time))
             {
                 dapper.Execute("UPDATE GachaLogUrl SET Url = @url, Time = @time WHERE Uid = @uid AND GameBiz = @GameBiz;",
                                new { url, time = DateTime.Now, uid, GameBiz = CurrentGameBiz });
-                _logger.LogInformation("Gacha log url changed, timer refreshed, biz={biz}, uid={uid}", CurrentGameBiz, uid);
-            }
-            else if (cacheWriteTime is DateTime cwt && cwt > existing.Time)
-            {
-                dapper.Execute("UPDATE GachaLogUrl SET Time = @time WHERE Uid = @uid AND GameBiz = @GameBiz;",
-                               new { time = DateTime.Now, uid, GameBiz = CurrentGameBiz });
-                _logger.LogInformation("Gacha cache updated, timer refreshed, biz={biz}, uid={uid}", CurrentGameBiz, uid);
+                _logger.LogInformation("Gacha authkey changed, timer refreshed, biz={biz}, uid={uid}", CurrentGameBiz, uid);
             }
             else
             {
-                _logger.LogInformation("Gacha log url unchanged, timer kept, biz={biz}, uid={uid}", CurrentGameBiz, uid);
+                _logger.LogInformation("Gacha authkey unchanged, timer kept, biz={biz}, uid={uid}", CurrentGameBiz, uid);
             }
         }
         return uid;

@@ -48,6 +48,31 @@ public static class AuthkeyExpireHelper
         return null;
     }
 
+    /// <summary>提取决定抽卡链接身份的 authkey 稳定前缀。游戏 WebCache 里同一链接会重复存多份，
+    /// 各份记录的中后段可能被缓存块改写、尾部截断长度也不固定，只有开头一段稳定；
+    /// 真正换新链接时 authkey 开头必然改变，因此只比对前 96 个字符。</summary>
+    public static string? GetLinkIdentity(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return null;
+        }
+        try
+        {
+            var match = Regex.Match(url, @"[?&]authkey=([^&\s""\0]+)");
+            if (match.Success)
+            {
+                var authkey = match.Groups[1].Value;
+                if (authkey.Length >= 32)
+                {
+                    return authkey[..Math.Min(96, authkey.Length)];
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
     /// <summary>按入库时间格式化剩余时间文本；没有入库时间时再用 URL 时间戳兜底。</summary>
     public static string FormatRemainText(DateTime? updateTime, long? fallbackTimestamp = null, string? biz = null, long? uid = null)
     {
