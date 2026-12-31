@@ -316,14 +316,31 @@ public abstract class GachaLogClient
         var ms = new MemoryStream();
         fs.CopyTo(ms);
         var span = ms.ToArray().AsSpan();
-        var index = span.LastIndexOf(prefix);
-        if (index >= 0)
+        // WebCache 里同一链接会残留多份副本，排列位置不代表新旧；
+        // 按签发时间挑最新的一条，避免 LastIndexOf 拿到更旧的残留链接。
+        string? best = null;
+        long bestTimestamp = -1;
+        int bestLength = -1;
+        int pos = 0;
+        while (pos < span.Length)
         {
-            var length = span[index..].IndexOfAny("\0\""u8);
-            return Encoding.UTF8.GetString(span.Slice(index, length));
+            var rel = span[pos..].IndexOf(prefix);
+            if (rel < 0) break;
+            var index = pos + rel;
+            var endRel = span[index..].IndexOfAny("\0\""u8);
+            var length = endRel < 0 ? span.Length - index : endRel;
+            var candidate = Encoding.UTF8.GetString(span.Slice(index, length));
+            var m = Regex.Match(candidate, @"[?&]timestamp=(\d+)");
+            long ts = m.Success && long.TryParse(m.Groups[1].Value, out var t) ? t : 0;
+            if (ts > bestTimestamp || (ts == bestTimestamp && candidate.Length > bestLength))
+            {
+                bestTimestamp = ts;
+                bestLength = candidate.Length;
+                best = candidate;
+            }
+            pos = index + 1;
         }
-
-        return null;
+        return best;
     }
 
 

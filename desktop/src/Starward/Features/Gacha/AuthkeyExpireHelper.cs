@@ -48,9 +48,10 @@ public static class AuthkeyExpireHelper
         return null;
     }
 
-    /// <summary>提取决定抽卡链接身份的 authkey 稳定前缀。游戏 WebCache 里同一链接会重复存多份，
-    /// 各份记录的中后段可能被缓存块改写、尾部截断长度也不固定，只有开头一段稳定；
-    /// 真正换新链接时 authkey 开头必然改变，因此只比对前 96 个字符。</summary>
+    /// <summary>提取决定抽卡链接身份的稳定键：签发时间 + 卡池编号 + authkey 前 96 位。
+    /// 同一账号的 authkey 前段是固定不变的，只看前 96 位认不出真正换了新的链接；
+    /// 而 WebCache 中同一链接的多份副本只在 authkey 中后段有缓存块噪声，
+    /// 签发时间、卡池编号与 authkey 前段都不受噪声影响。</summary>
     public static string? GetLinkIdentity(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -59,14 +60,31 @@ public static class AuthkeyExpireHelper
         }
         try
         {
-            var match = Regex.Match(url, @"[?&]authkey=([^&\s""\0]+)");
+            string? timestamp = null;
+            var match = Regex.Match(url, @"[?&]timestamp=(\d+)");
             if (match.Success)
             {
-                var authkey = match.Groups[1].Value;
-                if (authkey.Length >= 32)
-                {
-                    return authkey[..Math.Min(96, authkey.Length)];
-                }
+                timestamp = match.Groups[1].Value;
+            }
+
+            string? gachaId = null;
+            match = Regex.Match(url, @"[?&]gacha_id=([^&\s""\0]+)");
+            if (match.Success)
+            {
+                gachaId = match.Groups[1].Value;
+            }
+
+            string? authkey = null;
+            match = Regex.Match(url, @"[?&]authkey=([^&\s""\0]+)");
+            if (match.Success && match.Groups[1].Value.Length >= 32)
+            {
+                var ak = match.Groups[1].Value;
+                authkey = ak[..Math.Min(96, ak.Length)];
+            }
+
+            if (timestamp is not null || gachaId is not null || authkey is not null)
+            {
+                return $"{timestamp}|{gachaId}|{authkey}";
             }
         }
         catch { }

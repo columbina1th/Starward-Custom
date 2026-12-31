@@ -194,8 +194,13 @@ function applyRemote(remote, baseline) {
     // 游戏 WebCache 截取出的整串链接尾部长度会变动，只比对 authkey 才能避免误判换新链接
     if (name === 'GachaLogUrl') {
       const identityOf = u => {
-        const m = String(u || '').match(/[?&]authkey=([^&\s"\x00]+)/);
-        return m && m[1].length >= 32 ? m[1].slice(0, 96) : String(u || '');
+        const s = String(u || '');
+        const ts = s.match(/[?&]timestamp=(\d+)/);
+        const gid = s.match(/[?&]gacha_id=([^&\s"\x00]+)/);
+        const ak = s.match(/[?&]authkey=([^&\s"\x00]+)/);
+        const prefix = ak && ak[1].length >= 32 ? ak[1].slice(0, 96) : '';
+        if (!ts && !gid && !prefix) return s;
+        return `${ts ? ts[1] : ''}|${gid ? gid[1] : ''}|${prefix}`;
       };
       const urlOf = rows => Object.fromEntries((rows || [])
         .filter(r => r && r.GameBiz != null)
